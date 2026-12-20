@@ -119,16 +119,21 @@ class NoteServiceUnitTest {
         Note note = new Note(ownerId, "Shared Doc", "Original");
         NoteShare editShare = new NoteShare(note.getId(), collaboratorId, SharePermission.EDIT);
 
-        when(noteRepository.findById(note.getId())).thenReturn(Optional.of(note));
+        Note updatedNote = new Note(ownerId, "Shared Doc v2", "Collaborator update");
+        when(noteRepository.findById(note.getId()))
+                .thenReturn(Optional.of(note))
+                .thenReturn(Optional.of(updatedNote))
+                .thenReturn(Optional.of(note));
         when(userRepository.findWithTeamById(collaboratorId)).thenReturn(Optional.empty());
         when(noteShareRepository.findByNoteIdAndSharedWithUserId(note.getId(), collaboratorId))
                 .thenReturn(Optional.of(editShare));
-        when(noteRepository.saveAndFlush(any(Note.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(noteRepository.updateContent(any(), any(), any(), any())).thenReturn(1);
 
         NoteResponse updated = noteService.updateNote(
                 collaboratorId, note.getId(), new UpdateNoteRequest("Shared Doc v2", "Collaborator update"));
         assertThat(updated.title()).isEqualTo("Shared Doc v2");
         assertThat(updated.accessLevel()).isEqualTo(NoteAccessLevel.EDIT);
+        verify(noteRepository, never()).saveAndFlush(any());
 
         assertThatThrownBy(() -> noteService.deleteNote(collaboratorId, note.getId()))
                 .isInstanceOf(AccessDeniedException.class);

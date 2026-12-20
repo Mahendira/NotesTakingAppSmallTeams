@@ -6,6 +6,7 @@ import com.smallteams.notes.summarization.NoteSummarizationService;
 import com.smallteams.notes.summarization.SummaryResult;
 import com.smallteams.notes.user.User;
 import com.smallteams.notes.user.UserRepository;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -113,11 +114,15 @@ public class NoteService {
         if (resolved.accessLevel() == NoteAccessLevel.READ) {
             throw new AccessDeniedException("You do not have edit permission for this note");
         }
-        Note note = resolved.note();
-        note.setTitle(request.title().trim());
-        note.setContent(request.content());
-        Note saved = noteRepository.saveAndFlush(note);
-        return NoteResponse.from(saved, resolved.accessLevel());
+        String trimmedTitle = request.title().trim();
+        int updatedRows = noteRepository.updateContent(noteId, trimmedTitle, request.content(), Instant.now());
+        if (updatedRows == 0) {
+            throw new ResourceNotFoundException("Note not found");
+        }
+        Note refreshed = noteRepository
+                .findById(noteId)
+                .orElseThrow(() -> new ResourceNotFoundException("Note not found"));
+        return NoteResponse.from(refreshed, resolved.accessLevel());
     }
 
     @Transactional
@@ -135,19 +140,27 @@ public class NoteService {
 
     @Transactional
     public NoteResponse updateVisibility(UUID callerId, UUID noteId, UpdateNoteVisibilityRequest request) {
-        Note note = requireOwnedNote(callerId, noteId, "Only the note owner can change note visibility");
-        if (request.visibility() == NoteVisibility.PRIVATE) {
-            note.setPrivate();
-        } else {
-            UUID teamId = findUserTeamId(callerId);
+        requireOwnedNote(callerId, noteId, "Only the note owner can change note visibility");
+        NoteVisibility visibility = request.visibility();
+        UUID teamId = null;
+        SharePermission teamPermission = null;
+        if (visibility == NoteVisibility.TEAM) {
+            teamId = findUserTeamId(callerId);
             if (teamId == null) {
                 throw new BadRequestException(
                         "Cannot share a note with a team because your account is not assigned to a team");
             }
-            note.shareWithTeam(teamId, request.teamPermission());
+            teamPermission = request.teamPermission() != null ? request.teamPermission() : SharePermission.READ;
         }
-        Note saved = noteRepository.saveAndFlush(note);
-        return NoteResponse.from(saved, NoteAccessLevel.OWNER);
+        int updatedRows =
+                noteRepository.updateVisibility(noteId, visibility, teamId, teamPermission, Instant.now());
+        if (updatedRows == 0) {
+            throw new ResourceNotFoundException("Note not found");
+        }
+        Note refreshed = noteRepository
+                .findById(noteId)
+                .orElseThrow(() -> new ResourceNotFoundException("Note not found"));
+        return NoteResponse.from(refreshed, NoteAccessLevel.OWNER);
     }
 
     @Transactional(readOnly = true)

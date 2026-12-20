@@ -1,10 +1,12 @@
 package com.smallteams.notes.note;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -61,4 +63,34 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
               )
             """)
     Page<Note> findSharedNotesWithoutTeam(@Param("userId") UUID userId, Pageable pageable);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Note n
+            SET n.title = :title,
+                n.content = :content,
+                n.updatedAt = :updatedAt
+            WHERE n.id = :id
+            """)
+    int updateContent(
+            @Param("id") UUID id,
+            @Param("title") String title,
+            @Param("content") String content,
+            @Param("updatedAt") Instant updatedAt);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            UPDATE Note n
+            SET n.visibility = :visibility,
+                n.teamId = :teamId,
+                n.teamPermission = :teamPermission,
+                n.updatedAt = :updatedAt
+            WHERE n.id = :id
+            """)
+    int updateVisibility(
+            @Param("id") UUID id,
+            @Param("visibility") NoteVisibility visibility,
+            @Param("teamId") UUID teamId,
+            @Param("teamPermission") SharePermission teamPermission,
+            @Param("updatedAt") Instant updatedAt);
 }
