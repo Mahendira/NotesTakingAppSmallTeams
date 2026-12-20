@@ -1,0 +1,86 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: notes-taking-api
+
+  # Default local persistence: file-backed H2 in PostgreSQL compatibility mode
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:file:./data/notesdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;AUTO_SERVER=TRUE}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER_CLASS_NAME:org.h2.Driver}
+
+  h2:
+    console:
+      enabled: ${H2_CONSOLE_ENABLED:true}
+      path: /h2-console
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  # Google OAuth2 / OIDC placeholders (configure real credentials via environment variables)
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: ${GOOGLE_CLIENT_ID:YOUR_GOOGLE_CLIENT_ID_PLACEHOLDER}
+            client-secret: ${GOOGLE_CLIENT_SECRET:YOUR_GOOGLE_CLIENT_SECRET_PLACEHOLDER}
+            scope:
+              - openid
+              - email
+              - profile
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: when_authorized
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operationsSorter: method
+    tagsSorter: alpha
+    persistAuthorization: true
+
+app:
+  jwt:
+    # Override JWT_SECRET in production with a strong 256-bit+ secret
+    secret: ${JWT_SECRET:local-dev-jwt-secret-change-in-production-at-least-32-bytes-long}
+    issuer: ${JWT_ISSUER:notes-taking-api}
+    audience: ${JWT_AUDIENCE:notes-taking-clients}
+    expiration-seconds: ${JWT_EXPIRATION_SECONDS:1800}
+
+  oauth2:
+    success-redirect-uri: ${APP_OAUTH2_SUCCESS_REDIRECT_URI:}
+
+  ai:
+    # Provider options: "openai" (uses API details/key below) or "stub" (deterministic local/test summary)
+    provider: ${AI_PROVIDER:openai}
+    openai:
+      # Placeholder API details & key — replace via environment variables when enabling live OpenAI summarization
+      api-url: ${OPENAI_API_URL:https://api.openai.com/v1/chat/completions}
+      api-key: ${OPENAI_API_KEY:YOUR_OPENAI_API_KEY_PLACEHOLDER}
+      model: ${OPENAI_MODEL:gpt-4o-mini}
+      connect-timeout-ms: ${OPENAI_CONNECT_TIMEOUT_MS:3000}
+      read-timeout-ms: ${OPENAI_READ_TIMEOUT_MS:15000}
+      max-retries: ${OPENAI_MAX_RETRIES:2}
+      max-input-chars: ${OPENAI_MAX_INPUT_CHARS:12000}
+      max-output-tokens: ${OPENAI_MAX_OUTPUT_TOKENS:200}

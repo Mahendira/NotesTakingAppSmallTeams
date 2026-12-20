@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/notesdb}
+    username: ${SPRING_DATASOURCE_USERNAME:notes}
+    password: ${SPRING_DATASOURCE_PASSWORD:notes}
+    driver-class-name: org.postgresql.Driver
+
+  h2:
+    console:
+      enabled: false
