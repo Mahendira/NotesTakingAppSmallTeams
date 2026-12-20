@@ -56,6 +56,7 @@ public class OAuth2AuthenticationSuccessHandler implements AuthenticationSuccess
         }
 
         response.setStatus(HttpServletResponse.SC_OK);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         AuthResponse payload = AuthResponse.bearer(token, jwtService.getExpirationSeconds(), UserResponse.from(user));
         objectMapper.writeValue(response.getWriter(), payload);
