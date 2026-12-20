@@ -55,3 +55,47 @@ Feature: Small Teams Private Notes API
     When the user retrieves the created note
     Then the response status should be 200
     And the returned note title should be "Incident Notes"
+
+  Scenario: Owner shares a private note with the entire team and revokes team visibility
+    Given an authenticated user "bdd.team.owner@team.dev" on team "CollabTeam"
+    And the user creates a note titled "Team Roadmap" with content "Q2 deliverables."
+    Given another authenticated user "bdd.team.mate@team.dev" on team "CollabTeam"
+    When the second user attempts to retrieve the first user's note
+    Then the response status should be 404
+    When the user updates the note visibility to "TEAM" with permission "READ"
+    Then the response status should be 200
+    When the second user attempts to retrieve the first user's note
+    Then the response status should be 200
+    When the second user attempts to update the first user's note
+    Then the response status should be 403
+    When the user updates the note visibility to "TEAM" with permission "EDIT"
+    Then the response status should be 200
+    When the second user attempts to update the first user's note
+    Then the response status should be 200
+    When the second user attempts to delete the first user's note
+    Then the response status should be 403
+    When the user updates the note visibility to "PRIVATE"
+    Then the response status should be 200
+    When the second user attempts to retrieve the first user's note
+    Then the response status should be 404
+
+  Scenario: Owner shares a private note with a specific user and revokes access
+    Given an authenticated user "bdd.share.owner@team.dev" on team "TeamOne"
+    And the user creates a note titled "Design Review" with content "Review API contracts."
+    Given another authenticated user "bdd.share.guest@team.dev" on team "TeamTwo"
+    When the second user attempts to retrieve the first user's note
+    Then the response status should be 404
+    When the user shares the note with "bdd.share.guest@team.dev" with permission "READ"
+    Then the response status should be 200
+    When the second user attempts to retrieve the first user's note
+    Then the response status should be 200
+    When the second user attempts to update the first user's note
+    Then the response status should be 403
+    When the user shares the note with "bdd.share.guest@team.dev" with permission "EDIT"
+    Then the response status should be 200
+    When the second user attempts to update the first user's note
+    Then the response status should be 200
+    When the user revokes the note share for the second user
+    Then the response status should be 204
+    When the second user attempts to retrieve the first user's note
+    Then the response status should be 404

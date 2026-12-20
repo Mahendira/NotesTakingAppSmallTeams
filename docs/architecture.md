@@ -22,8 +22,8 @@ HTTP Client / Swagger UI
 ### Package Structure (`com.smallteams.notes`)
 - `auth/` — Registration, local login, JWT issuance/validation (`JwtService`, `JwtAuthenticationFilter`), Google OAuth2/OIDC user mapping (`GoogleOidcUserService`, `OAuth2AuthenticationSuccessHandler`).
 - `user/` — `User` entity, `AuthProvider`, `UserRepository`, `UserService`, `GET /api/users/me`.
-- `team/` — `Team` entity and `TeamRepository` (optional team grouping; does not confer note access).
-- `note/` — `Note` entity, owner-scoped `NoteRepository`, `NoteService`, `NoteController` (`/api/notes/**`), DTOs.
+- `team/` — `Team` entity, `TeamRepository`, and `TeamService` (team grouping used for `TEAM`-visible note sharing).
+- `note/` — `Note`, `NoteShare`, `NoteVisibility`, `SharePermission`, `NoteAccessLevel`, `NoteRepository`, `NoteShareRepository`, `NoteService`, `NoteController` (`/api/notes/**`), and DTOs.
 - `summarization/` — `NoteSummarizationService` interface, `OpenAiNoteSummarizationService` (configurable HTTP adapter with timeouts/retries/input limits), `StubNoteSummarizationService` (deterministic stub).
 - `config/` — `SecurityConfig`, `OpenApiConfig`, `JwtProperties`, `AiProperties`, `RestClientConfig`.
 - `common/` — Standardized `ApiErrorResponse`, `GlobalExceptionHandler`, and domain exceptions.
@@ -31,10 +31,11 @@ HTTP Client / Swagger UI
 ### Why Modular Monolith over Microservices?
 For small teams, microservices would add network latency, distributed transactions, service discovery, multiple CI/CD pipelines, and operational overhead with no scaling benefit. A modular monolith keeps strict package boundaries so any module (such as `summarization`) could be extracted later if workload warrants it, while preserving ACID transactions, simple local execution, and a single deployable container.
 
-## 2. Data Model (Flyway `V1__init_schema.sql`)
-- **`teams`**: `id (UUID PK)`, `name (VARCHAR UNIQUE)`, `created_at (TIMESTAMP)`.
+## 2. Data Model (Flyway `V1__init_schema.sql` & `V2__add_note_sharing.sql`)
+- **`teams`**: `id (UUID PK)`, `name (VARCHAR)`, `normalized_name (VARCHAR UNIQUE)`, `created_at (TIMESTAMP)`.
 - **`users`**: `id (UUID PK)`, `email (VARCHAR UNIQUE)`, `password_hash (VARCHAR nullable for OIDC)`, `display_name (VARCHAR)`, `auth_provider (VARCHAR: LOCAL|GOOGLE)`, `provider_issuer (VARCHAR)`, `provider_subject (VARCHAR)`, `email_verified (BOOLEAN)`, `team_id (UUID FK -> teams.id)`, `created_at`, `updated_at`. Unique index on `(provider_issuer, provider_subject)`.
-- **`notes`**: `id (UUID PK)`, `title (VARCHAR(200))`, `content (TEXT)`, `owner_id (UUID FK -> users.id ON DELETE CASCADE)`, `created_at`, `updated_at`. Composite index on `(owner_id, updated_at DESC)`.
+- **`notes`**: `id (UUID PK)`, `title (VARCHAR(200))`, `content (TEXT)`, `owner_id (UUID FK -> users.id ON DELETE CASCADE)`, `visibility (VARCHAR(16) NOT NULL DEFAULT 'PRIVATE': PRIVATE|TEAM)`, `team_id (UUID FK -> teams.id ON DELETE SET NULL)`, `team_permission (VARCHAR(16): READ|EDIT)`, `created_at`, `updated_at`. Indexes on `(owner_id, updated_at DESC)` and `(team_id, visibility)`.
+- **`note_shares`**: `id (UUID PK)`, `note_id (UUID FK -> notes.id ON DELETE CASCADE)`, `shared_with_user_id (UUID FK -> users.id ON DELETE CASCADE)`, `permission (VARCHAR(16) NOT NULL: READ|EDIT)`, `created_at`. Unique constraint on `(note_id, shared_with_user_id)` and index on `(shared_with_user_id, note_id)`.
 
 ## 3. Authentication and Authorization Design
 
@@ -69,14 +70,22 @@ For small teams, microservices would add network latency, distributed transactio
 - **Local Auth in Swagger:** Call `POST /api/auth/register` or `POST /api/auth/login`, copy `accessToken`, click **Authorize** in Swagger UI, and paste the token.
 - **Google Auth in Swagger:** Open `GET /oauth2/authorization/google` in a browser tab (OAuth2 Authorization Code requires browser redirects), complete Google sign-in, copy the issued `accessToken` from the callback response, and paste it into Swagger UI's **Authorize** dialog.
 
-### 3.3 Note Ownership & IDOR Prevention
-- Every note repository query includes `owner_id = :authenticatedUserId` (`findByOwnerId`, `findByIdAndOwnerId`, `deleteByIdAndOwnerId`).
-- Request DTOs (`CreateNoteRequest`, `UpdateNoteRequest`) do not declare `ownerId`; Jackson ignores unknown properties, so forged ownership fields in JSON payloads cannot override the server-side principal.
-- Accessing, updating, deleting, or summarizing a note owned by another user returns `404 Not Found`, avoiding resource-existence disclosure.
+### 3.3 Note Ownership, Sharing & IDOR Prevention
+- Every note has a single `owner_id` derived exclusively from the authenticated JWT principal. Request DTOs (`CreateNoteRequest`, `UpdateNoteRequest`) do not declare `ownerId`.
+- All notes default to `visibility = PRIVATE`, granting access only to the owner.
+- `NoteService` resolves each caller's effective `NoteAccessLevel` (`OWNER`, `EDIT`, `READ`, or none) from:
+  1. Ownership (`note.ownerId == callerId` -> `OWNER`).
+  2. Team visibility (`note.visibility == TEAM && note.teamId == callerTeamId` -> `note.teamPermission`).
+  3. Direct share (`note_shares` row for `(noteId, callerId)` -> `share.permission`).
+  When both team visibility and a direct share apply, the higher permission (`EDIT` over `READ`) wins.
+- **Status codes:**
+  - Inaccessible or non-existent notes always return `404 Not Found` across all `/api/notes/{id}**` endpoints to prevent resource-existence disclosure (IDOR).
+  - Callers with `READ` access who attempt to edit (`PUT /api/notes/{id}`) receive `403 Forbidden`.
+  - Non-owner collaborators (`READ` or `EDIT`) who attempt owner-only actions (`DELETE /api/notes/{id}`, `PUT /api/notes/{id}/visibility`, `/api/notes/{id}/shares/**`) receive `403 Forbidden`.
 
 ## 4. OpenAI Summarization Architecture
 - **Abstraction:** `NoteSummarizationService` decouples note management from any specific LLM vendor.
-- **Authorization First:** `NoteService.summarizeNote(userId, noteId)` loads the note with `findByIdAndOwnerId` *before* invoking `NoteSummarizationService`.
+- **Authorization First:** `NoteService.summarizeNote(userId, noteId)` verifies read access (`OWNER`, `EDIT`, or `READ`) *before* invoking `NoteSummarizationService`.
 - **Resilience Controls (`OpenAiNoteSummarizationService`):**
   - Placeholder detection: rejects blank or `YOUR_OPENAI_API_KEY_PLACEHOLDER` keys with `503 Service Unavailable`.
   - Input cap: truncates content beyond `app.ai.max-input-chars` (default 12,000 characters) and sets `truncated: true` in the response.

@@ -2,6 +2,8 @@ package com.smallteams.notes.note;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -25,6 +27,17 @@ public class Note {
     @Column(name = "owner_id", nullable = false, updatable = false)
     private UUID ownerId;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private NoteVisibility visibility = NoteVisibility.PRIVATE;
+
+    @Column(name = "team_id")
+    private UUID teamId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "team_permission", length = 16)
+    private SharePermission teamPermission;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -39,6 +52,7 @@ public class Note {
         this.ownerId = ownerId;
         this.title = title;
         this.content = content;
+        this.visibility = NoteVisibility.PRIVATE;
         Instant now = Instant.now();
         this.createdAt = now;
         this.updatedAt = now;
@@ -83,6 +97,30 @@ public class Note {
 
     public UUID getOwnerId() {
         return ownerId;
+    }
+
+    public NoteVisibility getVisibility() {
+        return visibility;
+    }
+
+    public UUID getTeamId() {
+        return teamId;
+    }
+
+    public SharePermission getTeamPermission() {
+        return teamPermission;
+    }
+
+    public void setPrivate() {
+        this.visibility = NoteVisibility.PRIVATE;
+        this.teamId = null;
+        this.teamPermission = null;
+    }
+
+    public void shareWithTeam(UUID teamId, SharePermission permission) {
+        this.visibility = NoteVisibility.TEAM;
+        this.teamId = teamId;
+        this.teamPermission = permission != null ? permission : SharePermission.READ;
     }
 
     public Instant getCreatedAt() {
