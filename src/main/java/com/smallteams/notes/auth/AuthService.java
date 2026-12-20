@@ -8,6 +8,7 @@ import com.smallteams.notes.user.AuthProvider;
 import com.smallteams.notes.user.User;
 import com.smallteams.notes.user.UserRepository;
 import com.smallteams.notes.user.UserResponse;
+import java.util.Locale;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -42,14 +43,15 @@ public class AuthService {
         Team team = null;
         if (request.teamName() != null && !request.teamName().isBlank()) {
             String trimmedTeam = request.teamName().trim();
+            String normalizedTeam = trimmedTeam.toLowerCase(Locale.ROOT);
             team = teamRepository
-                    .findByNameIgnoreCase(trimmedTeam)
+                    .findByNormalizedName(normalizedTeam)
                     .orElseGet(() -> {
                         try {
                             return teamRepository.saveAndFlush(new Team(trimmedTeam));
                         } catch (DataIntegrityViolationException ex) {
                             return teamRepository
-                                    .findByNameIgnoreCase(trimmedTeam)
+                                    .findByNormalizedName(normalizedTeam)
                                     .orElseThrow(() -> ex);
                         }
                     });

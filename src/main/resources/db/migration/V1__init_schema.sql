@@ -1,10 +1,9 @@
 CREATE TABLE teams (
     id UUID PRIMARY KEY,
-    name VARCHAR(100) NOT NULL UNIQUE,
+    name VARCHAR(100) NOT NULL,
+    normalized_name VARCHAR(100) NOT NULL UNIQUE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
-
-CREATE UNIQUE INDEX uq_teams_name_lower ON teams (LOWER(name));
 
 CREATE TABLE users (
     id UUID PRIMARY KEY,

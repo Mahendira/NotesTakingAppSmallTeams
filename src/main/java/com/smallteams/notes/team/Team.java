@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -15,8 +16,11 @@ public class Team {
     @Id
     private UUID id;
 
-    @Column(nullable = false, unique = true, length = 100)
+    @Column(nullable = false, length = 100)
     private String name;
+
+    @Column(name = "normalized_name", nullable = false, unique = true, length = 100)
+    private String normalizedName;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -26,7 +30,8 @@ public class Team {
 
     public Team(String name) {
         this.id = UUID.randomUUID();
-        this.name = name;
+        this.name = name.trim();
+        this.normalizedName = this.name.toLowerCase(Locale.ROOT);
         this.createdAt = Instant.now();
     }
 

@@ -45,7 +45,7 @@ class AuthServiceUnitTest {
     @Test
     void registersNewUserWithHashedPasswordAndTeam() {
         when(userRepository.existsByEmailIgnoreCase("alice@team.dev")).thenReturn(false);
-        when(teamRepository.findByNameIgnoreCase("Core")).thenReturn(Optional.empty());
+        when(teamRepository.findByNormalizedName("core")).thenReturn(Optional.empty());
         when(teamRepository.saveAndFlush(any(Team.class))).thenAnswer(inv -> inv.getArgument(0));
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
