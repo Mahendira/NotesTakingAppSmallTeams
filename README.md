@@ -101,13 +101,16 @@ mvn test -Dtest="*IntegrationTest"
 mvn test -Dtest="CucumberBddTest"
 ```
 
-## DigitalOcean App Platform Deployment (Ready, Not Yet Deployed)
+## DigitalOcean App Platform Deployment
 
-The repository includes `.do/app.yaml` and a multi-stage `Dockerfile` configured for DigitalOcean App Platform with a managed PostgreSQL 16 database and `/actuator/health` probes.
+The repository includes `.do/app.yaml`, a multi-stage `Dockerfile`, and `.github/workflows/deploy.yml` configured for DigitalOcean App Platform with a managed PostgreSQL 16 database and `/actuator/health` probes.
 
-1. Connect the `Mahendira/NotesTakingAppSmallTeams` repository in DigitalOcean App Platform (or run `doctl apps create --spec .do/app.yaml`).
-2. Configure the secret environment variables in DigitalOcean:
-   - `JWT_SECRET` (random 32+ byte secret)
-   - `OPENAI_API_KEY` (when enabling live AI summarization)
-   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (when enabling Google OAuth2/OIDC)
-3. Update Google Cloud Console Authorized Redirect URI to `https://<your-app-domain>/login/oauth2/code/google`.
+1. Connect the `Mahendira/NotesTakingAppSmallTeams` repository in DigitalOcean App Platform (so DigitalOcean can pull from GitHub).
+2. Add GitHub Actions secrets in **Settings → Secrets and variables → Actions**:
+   - `DIGITALOCEAN_ACCESS_TOKEN` (required — DigitalOcean Personal Access Token with write scope)
+   - `JWT_SECRET` (required — random 32+ byte secret)
+   - `OPENAI_API_KEY` (optional — enables live AI summarization; without it `/summarize` returns `503`)
+   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (optional — enables Google OAuth2/OIDC)
+   - Optional repository variable: `APP_OAUTH2_SUCCESS_REDIRECT_URI`
+3. Push to `main` or run the **Deploy to DigitalOcean** workflow manually via `workflow_dispatch` (or run `doctl apps create --spec .do/app.yaml`).
+4. If using Google OAuth2/OIDC, add `https://<your-app-domain>/login/oauth2/code/google` to Google Cloud Console Authorized Redirect URIs.
