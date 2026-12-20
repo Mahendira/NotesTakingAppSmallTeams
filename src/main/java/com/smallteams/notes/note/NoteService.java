@@ -16,13 +16,17 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class NoteService {
@@ -34,16 +38,20 @@ public class NoteService {
     private final NoteShareRepository noteShareRepository;
     private final UserRepository userRepository;
     private final NoteSummarizationService summarizationService;
+    private final TransactionTemplate requiresNewTx;
 
     public NoteService(
             NoteRepository noteRepository,
             NoteShareRepository noteShareRepository,
             UserRepository userRepository,
-            NoteSummarizationService summarizationService) {
+            NoteSummarizationService summarizationService,
+            PlatformTransactionManager transactionManager) {
         this.noteRepository = noteRepository;
         this.noteShareRepository = noteShareRepository;
         this.userRepository = userRepository;
         this.summarizationService = summarizationService;
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Transactional
@@ -179,7 +187,6 @@ public class NoteService {
                 .toList();
     }
 
-    @Transactional
     public NoteShareResponse shareWithUser(UUID callerId, UUID noteId, ShareNoteRequest request) {
         requireOwnedNote(callerId, noteId, "Only the note owner can manage note shares");
         User targetUser = resolveTargetUser(request);
@@ -188,16 +195,29 @@ public class NoteService {
         }
         SharePermission permission = request.permission() != null ? request.permission() : SharePermission.READ;
 
-        NoteShare share = noteShareRepository
-                .findByNoteIdAndSharedWithUserId(noteId, targetUser.getId())
-                .map(existing -> {
-                    existing.setPermission(permission);
-                    return noteShareRepository.saveAndFlush(existing);
-                })
-                .orElseGet(() -> noteShareRepository.saveAndFlush(
-                        new NoteShare(noteId, targetUser.getId(), permission)));
-
+        NoteShare share = upsertShare(noteId, targetUser.getId(), permission);
         return NoteShareResponse.from(share, targetUser);
+    }
+
+    private NoteShare upsertShare(UUID noteId, UUID targetUserId, SharePermission permission) {
+        try {
+            return requiresNewTx.execute(status -> noteShareRepository
+                    .findByNoteIdAndSharedWithUserId(noteId, targetUserId)
+                    .map(existing -> {
+                        existing.setPermission(permission);
+                        return noteShareRepository.saveAndFlush(existing);
+                    })
+                    .orElseGet(() -> noteShareRepository.saveAndFlush(
+                            new NoteShare(noteId, targetUserId, permission))));
+        } catch (DataIntegrityViolationException ex) {
+            return requiresNewTx.execute(status -> noteShareRepository
+                    .findByNoteIdAndSharedWithUserId(noteId, targetUserId)
+                    .map(existing -> {
+                        existing.setPermission(permission);
+                        return noteShareRepository.saveAndFlush(existing);
+                    })
+                    .orElseThrow(() -> ex));
+        }
     }
 
     @Transactional

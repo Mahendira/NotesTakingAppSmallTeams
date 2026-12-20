@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -442,6 +443,59 @@ class PostgresNotesApiIntegrationTest {
                 .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(restTemplate.exchange("/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(outsiderToken)), JsonNode.class)
                 .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void concurrentNoteShareCreationRecoversWithoutServerError() throws Exception {
+        JsonNode ownerAuth = register("share.race.owner." + UUID.randomUUID() + "@team.dev", "StrongPass!2026", "Owner", "ShareRace");
+        String ownerToken = ownerAuth.path("accessToken").asText();
+        String targetEmail = "share.race.target." + UUID.randomUUID() + "@team.dev";
+        register(targetEmail, "StrongPass!2026", "Target", "ShareRaceOther");
+
+        ResponseEntity<JsonNode> createResp = restTemplate.exchange(
+                "/api/notes",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("title", "Race Note", "content", "Concurrent share test"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(createResp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String noteId = createResp.getBody().path("id").asText();
+
+        int threads = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch startGate = new CountDownLatch(1);
+        List<Future<ResponseEntity<JsonNode>>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    startGate.await(5, TimeUnit.SECONDS);
+                    return restTemplate.exchange(
+                            "/api/notes/" + noteId + "/shares",
+                            HttpMethod.POST,
+                            new HttpEntity<>(Map.of("email", targetEmail, "permission", "EDIT"), bearerHeaders(ownerToken)),
+                            JsonNode.class);
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            startGate.countDown();
+
+            for (Future<ResponseEntity<JsonNode>> future : futures) {
+                ResponseEntity<JsonNode> resp = future.get(15, TimeUnit.SECONDS);
+                assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(resp.getBody().path("permission").asText()).isEqualTo("EDIT");
+            }
+
+            ResponseEntity<JsonNode> sharesList = restTemplate.exchange(
+                    "/api/notes/" + noteId + "/shares",
+                    HttpMethod.GET,
+                    new HttpEntity<>(bearerHeaders(ownerToken)),
+                    JsonNode.class);
+            assertThat(sharesList.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(sharesList.getBody()).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private JsonNode register(String email, String password, String displayName, String teamName) {

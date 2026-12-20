@@ -21,7 +21,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class NoteServiceUnitTest {
@@ -42,7 +47,20 @@ class NoteServiceUnitTest {
 
     @BeforeEach
     void setUp() {
-        noteService = new NoteService(noteRepository, noteShareRepository, userRepository, summarizationService);
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {}
+
+            @Override
+            public void rollback(TransactionStatus status) {}
+        };
+        noteService =
+                new NoteService(noteRepository, noteShareRepository, userRepository, summarizationService, txManager);
     }
 
     @Test
@@ -150,6 +168,29 @@ class NoteServiceUnitTest {
                         owner.getId(), note.getId(), new ShareNoteRequest(null, "owner@team.dev", SharePermission.READ)))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("yourself");
+    }
+
+    @Test
+    void recoversWinningShareWhenConcurrentInsertViolatesUniqueConstraint() {
+        User owner = User.createLocal("owner@team.dev", "hash", "Owner", null);
+        User target = User.createLocal("target@team.dev", "hash", "Target", null);
+        Note note = new Note(owner.getId(), "Shared Doc", "Body");
+        NoteShare winningShare = new NoteShare(note.getId(), target.getId(), SharePermission.READ);
+
+        when(noteRepository.findById(note.getId())).thenReturn(Optional.of(note));
+        when(userRepository.findByEmailIgnoreCase("target@team.dev")).thenReturn(Optional.of(target));
+        when(noteShareRepository.findByNoteIdAndSharedWithUserId(note.getId(), target.getId()))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(winningShare));
+        when(noteShareRepository.saveAndFlush(any(NoteShare.class)))
+                .thenThrow(new DataIntegrityViolationException("uq_note_shares_note_user"))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        NoteShareResponse response = noteService.shareWithUser(
+                owner.getId(), note.getId(), new ShareNoteRequest(null, "target@team.dev", SharePermission.EDIT));
+
+        assertThat(response.userId()).isEqualTo(target.getId());
+        assertThat(response.permission()).isEqualTo(SharePermission.EDIT);
     }
 
     @Test
