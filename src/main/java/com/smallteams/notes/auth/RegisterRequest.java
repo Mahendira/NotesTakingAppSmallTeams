@@ -1,9 +1,11 @@
 package com.smallteams.notes.auth;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.nio.charset.StandardCharsets;
 
 @Schema(description = "Local user registration payload")
 public record RegisterRequest(
@@ -14,7 +16,7 @@ public record RegisterRequest(
         String email,
 
         @NotBlank(message = "Password is required")
-        @Size(min = 8, max = 128, message = "Password must be between 8 and 128 characters")
+        @Size(min = 8, max = 72, message = "Password must be between 8 and 72 characters")
         @Schema(example = "StrongPass!2026")
         String password,
 
@@ -27,4 +29,8 @@ public record RegisterRequest(
         @Schema(nullable = true, example = "Platform Engineering")
         String teamName
 ) {
+    @AssertTrue(message = "Password must be at most 72 UTF-8 bytes")
+    public boolean isPasswordWithinBcryptLimit() {
+        return password == null || password.getBytes(StandardCharsets.UTF_8).length <= 72;
+    }
 }
