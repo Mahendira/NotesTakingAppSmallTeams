@@ -1,0 +1,12 @@
+# Architectural Tradeoffs and Decisions
+
+| Decision | Chosen Option | Alternatives Considered | Rationale & Limitations |
+| :--- | :--- | :--- | :--- |
+| **System Topology** | Layered Modular Monolith | Microservices (Auth, Notes, AI services) | Small-team scale does not justify network hops, distributed transactions, or multi-service ops. Package boundaries preserve future extractability. |
+| **Local vs. Prod DB** | H2 file-backed locally (`MODE=PostgreSQL`); PostgreSQL 16 in Docker/Prod/Testcontainers | Requiring local PostgreSQL for all dev runs | File-backed H2 (`./data/notesdb`) gives instant zero-setup local persistence while Flyway ANSI SQL and Testcontainers PostgreSQL guarantee production parity. Limitation: H2 is not suitable for production concurrency and is disabled in the `postgres` profile. |
+| **IDOR Status Code** | `404 Not Found` for non-owned notes | `403 Forbidden` | Returning `404` prevents authenticated attackers from probing whether arbitrary UUIDs exist in another user's account. Tradeoff: slightly less explicit debugging for legitimate clients misusing IDs. |
+| **Session vs. Token Auth** | Stateless HMAC-SHA256 JWT (`HS256`) | Server-side sessions (Redis) or Opaque tokens | Stateless JWTs remove the need for Redis/session clustering and work cleanly with Swagger UI. Limitation: tokens cannot be individually revoked before expiry, mitigated by keeping TTL short (default 30 min). |
+| **Google Account Linking** | Reject automatic email-based merge with `LOCAL` accounts | Auto-merge on matching email | Auto-merging risks pre-hijacking or cross-provider privilege confusion. Rejecting with a clear message is safer; explicit authenticated linking can be added later. |
+| **AI Summarization Mode** | Synchronous request with timeout, bounded retry, and stub mode | Async job queue (Kafka/RabbitMQ + polling) | Summarizing a single note takes a few seconds and is user-triggered. Avoids adding a message broker and job-state machine prematurely. Limitation: holds an HTTP worker thread during the upstream call, bounded by read timeout. |
+| **Infrastructure** | Single Docker container + DigitalOcean App Platform + Managed PG | Kubernetes (EKS/DOKS) | App Platform handles TLS, builds, health checks, and managed PostgreSQL with zero cluster maintenance. Kubernetes is unnecessary overhead for this scale. |
+| **Caching** | None (direct DB queries with indexes) | Redis distributed cache | Indexed queries on `(owner_id, updated_at)` are fast for small teams and avoid cache invalidation bugs on private user data. |

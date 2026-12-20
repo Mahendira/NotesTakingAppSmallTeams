@@ -1,0 +1,75 @@
+name: notes-taking-app-small-teams
+region: nyc
+services:
+  - name: api
+    github:
+      repo: Mahendira/NotesTakingAppSmallTeams
+      branch: main
+      deploy_on_push: false
+    dockerfile_path: Dockerfile
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-1gb
+    health_check:
+      http_path: /actuator/health
+      initial_delay_seconds: 30
+      period_seconds: 15
+      timeout_seconds: 5
+    envs:
+      - key: PORT
+        scope: RUN_TIME
+        value: "8080"
+      - key: SPRING_PROFILES_ACTIVE
+        scope: RUN_TIME
+        value: postgres
+      - key: SPRING_DATASOURCE_URL
+        scope: RUN_TIME
+        type: SECRET
+        value: jdbc:postgresql://${db.HOSTNAME}:${db.PORT}/${db.DATABASE}?sslmode=require
+      - key: SPRING_DATASOURCE_USERNAME
+        scope: RUN_TIME
+        type: SECRET
+        value: ${db.USERNAME}
+      - key: SPRING_DATASOURCE_PASSWORD
+        scope: RUN_TIME
+        type: SECRET
+        value: ${db.PASSWORD}
+      - key: JWT_SECRET
+        scope: RUN_TIME
+        type: SECRET
+        value: "${JWT_SECRET}"
+      - key: JWT_ISSUER
+        scope: RUN_TIME
+        value: notes-taking-api
+      - key: JWT_AUDIENCE
+        scope: RUN_TIME
+        value: notes-taking-clients
+      - key: AI_PROVIDER
+        scope: RUN_TIME
+        value: openai
+      - key: OPENAI_API_URL
+        scope: RUN_TIME
+        value: https://api.openai.com/v1/chat/completions
+      - key: OPENAI_API_KEY
+        scope: RUN_TIME
+        type: SECRET
+        value: "${OPENAI_API_KEY}"
+      - key: OPENAI_MODEL
+        scope: RUN_TIME
+        value: gpt-4o-mini
+      - key: GOOGLE_CLIENT_ID
+        scope: RUN_TIME
+        type: SECRET
+        value: "${GOOGLE_CLIENT_ID}"
+      - key: GOOGLE_CLIENT_SECRET
+        scope: RUN_TIME
+        type: SECRET
+        value: "${GOOGLE_CLIENT_SECRET}"
+      - key: APP_OAUTH2_SUCCESS_REDIRECT_URI
+        scope: RUN_TIME
+        value: "${APP_OAUTH2_SUCCESS_REDIRECT_URI}"
+databases:
+  - name: db
+    engine: PG
+    version: "16"
+    production: false
