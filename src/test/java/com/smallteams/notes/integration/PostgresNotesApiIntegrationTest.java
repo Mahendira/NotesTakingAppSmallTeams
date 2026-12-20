@@ -3,11 +3,19 @@ package com.smallteams.notes.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.smallteams.notes.auth.GoogleOidcUserService;
 import com.smallteams.notes.auth.JwtService;
 import com.smallteams.notes.config.JwtProperties;
 import com.smallteams.notes.user.User;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -48,6 +56,9 @@ class PostgresNotesApiIntegrationTest {
 
     @Autowired
     private TestRestTemplate restTemplate;
+
+    @Autowired
+    private GoogleOidcUserService googleOidcUserService;
 
     @Test
     void healthEndpointIsAccessibleWithoutAuth() {
@@ -180,6 +191,112 @@ class PostgresNotesApiIntegrationTest {
         ResponseEntity<JsonNode> afterDelete = restTemplate.exchange(
                 "/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(aliceToken)), JsonNode.class);
         assertThat(afterDelete.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void concurrentRegistrationWithSameEmailReturnsOne201AndRemaining409OnPostgreSql() throws Exception {
+        int threads = 6;
+        String sharedEmail = "concurrent.email." + UUID.randomUUID() + "@team.dev";
+        CountDownLatch startGate = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<ResponseEntity<JsonNode>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                int idx = i;
+                futures.add(pool.submit(() -> {
+                    startGate.await();
+                    return restTemplate.postForEntity(
+                            "/api/auth/register",
+                            Map.of(
+                                    "email", sharedEmail,
+                                    "password", "StrongPass!2026",
+                                    "displayName", "User " + idx),
+                            JsonNode.class);
+                }));
+            }
+            startGate.countDown();
+
+            List<HttpStatus> statuses = new ArrayList<>();
+            for (Future<ResponseEntity<JsonNode>> future : futures) {
+                statuses.add(HttpStatus.valueOf(future.get().getStatusCode().value()));
+            }
+            assertThat(statuses.stream().filter(s -> s == HttpStatus.CREATED).count()).isEqualTo(1);
+            assertThat(statuses.stream().filter(s -> s == HttpStatus.CONFLICT).count()).isEqualTo(threads - 1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentRegistrationForSameNewTeamWithDifferentCasesAllSucceedAndShareTeamOnPostgreSql() throws Exception {
+        String baseTeam = "RaceTeam-" + UUID.randomUUID().toString().substring(0, 8);
+        List<String> variants = List.of(
+                baseTeam,
+                baseTeam.toLowerCase(),
+                baseTeam.toUpperCase(),
+                "  " + baseTeam + "  ",
+                baseTeam.toLowerCase(),
+                baseTeam.toUpperCase());
+        CountDownLatch startGate = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(variants.size());
+        try {
+            List<Future<ResponseEntity<JsonNode>>> futures = new ArrayList<>();
+            for (int i = 0; i < variants.size(); i++) {
+                int idx = i;
+                String teamVariant = variants.get(i);
+                futures.add(pool.submit(() -> {
+                    startGate.await();
+                    return restTemplate.postForEntity(
+                            "/api/auth/register",
+                            Map.of(
+                                    "email", "team.race." + idx + "." + UUID.randomUUID() + "@team.dev",
+                                    "password", "StrongPass!2026",
+                                    "displayName", "Member " + idx,
+                                    "teamName", teamVariant),
+                            JsonNode.class);
+                }));
+            }
+            startGate.countDown();
+
+            Set<String> teamIds = new java.util.HashSet<>();
+            for (Future<ResponseEntity<JsonNode>> future : futures) {
+                ResponseEntity<JsonNode> resp = future.get();
+                assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+                teamIds.add(resp.getBody().path("user").path("teamId").asText());
+            }
+            assertThat(teamIds).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentGoogleProvisioningForSameIdentityRecoversExistingUserOnPostgreSql() throws Exception {
+        int threads = 6;
+        String issuer = "https://accounts.google.com";
+        String subject = "google-sub-" + UUID.randomUUID();
+        String email = "google.race." + UUID.randomUUID() + "@gmail.com";
+        CountDownLatch startGate = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<User>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    startGate.await();
+                    return googleOidcUserService.resolveOrProvisionGoogleUser(
+                            issuer, subject, email, true, "Google Racer");
+                }));
+            }
+            startGate.countDown();
+
+            Set<UUID> userIds = new java.util.HashSet<>();
+            for (Future<User> future : futures) {
+                userIds.add(future.get().getId());
+            }
+            assertThat(userIds).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private JsonNode register(String email, String password, String displayName, String teamName) {

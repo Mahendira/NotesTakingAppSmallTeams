@@ -3,7 +3,7 @@ package com.smallteams.notes.auth;
 import com.smallteams.notes.common.exception.ConflictException;
 import com.smallteams.notes.common.exception.UnauthorizedException;
 import com.smallteams.notes.team.Team;
-import com.smallteams.notes.team.TeamRepository;
+import com.smallteams.notes.team.TeamService;
 import com.smallteams.notes.user.AuthProvider;
 import com.smallteams.notes.user.User;
 import com.smallteams.notes.user.UserRepository;
@@ -12,56 +12,58 @@ import java.util.Locale;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AuthService {
 
     private final UserRepository userRepository;
-    private final TeamRepository teamRepository;
+    private final TeamService teamService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final TransactionTemplate requiresNewTx;
 
     public AuthService(
             UserRepository userRepository,
-            TeamRepository teamRepository,
+            TeamService teamService,
             PasswordEncoder passwordEncoder,
-            JwtService jwtService) {
+            JwtService jwtService,
+            PlatformTransactionManager transactionManager) {
         this.userRepository = userRepository;
-        this.teamRepository = teamRepository;
+        this.teamService = teamService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    @Transactional
     public AuthResponse register(RegisterRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
             throw new ConflictException("An account with this email already exists");
         }
 
-        Team team = null;
-        if (request.teamName() != null && !request.teamName().isBlank()) {
-            String trimmedTeam = request.teamName().trim();
-            String normalizedTeam = trimmedTeam.toLowerCase(Locale.ROOT);
-            team = teamRepository
-                    .findByNormalizedName(normalizedTeam)
-                    .orElseGet(() -> {
-                        try {
-                            return teamRepository.saveAndFlush(new Team(trimmedTeam));
-                        } catch (DataIntegrityViolationException ex) {
-                            return teamRepository
-                                    .findByNormalizedName(normalizedTeam)
-                                    .orElseThrow(() -> ex);
-                        }
-                    });
-        }
+        Team team = (request.teamName() != null && !request.teamName().isBlank())
+                ? teamService.findOrCreateByName(request.teamName())
+                : null;
 
         String passwordHash = passwordEncoder.encode(request.password());
-        User saved = userRepository.save(
-                User.createLocal(normalizedEmail, passwordHash, request.displayName().trim(), team));
-        String token = jwtService.generateToken(saved);
-        return AuthResponse.bearer(token, jwtService.getExpirationSeconds(), UserResponse.from(saved));
+        try {
+            return requiresNewTx.execute(status -> {
+                User saved = userRepository.saveAndFlush(
+                        User.createLocal(normalizedEmail, passwordHash, request.displayName().trim(), team));
+                String token = jwtService.generateToken(saved);
+                return AuthResponse.bearer(token, jwtService.getExpirationSeconds(), UserResponse.from(saved));
+            });
+        } catch (DataIntegrityViolationException ex) {
+            if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+                throw new ConflictException("An account with this email already exists");
+            }
+            throw ex;
+        }
     }
 
     @Transactional(readOnly = true)
