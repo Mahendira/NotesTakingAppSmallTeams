@@ -90,6 +90,26 @@ class OpenAiNoteSummarizationServiceUnitTest {
     }
 
     @Test
+    void rejectsNullContentInOpenAiResponse() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo(API_URL))
+                .andRespond(withSuccess(
+                        """
+                        {"choices":[{"message":{"content":null}}]}
+                        """,
+                        MediaType.APPLICATION_JSON));
+
+        AiProperties.OpenAiProperties props = new AiProperties.OpenAiProperties(
+                API_URL, "sk-test-valid-key", "gpt-4o-mini", 3000, 15000, 0, 1000, 200);
+        OpenAiNoteSummarizationService service = new OpenAiNoteSummarizationService(builder.build(), props);
+
+        assertThatThrownBy(() -> service.summarize("Title", "Body"))
+                .isInstanceOf(AiServiceUnavailableException.class)
+                .hasMessageContaining("unexpected payload");
+    }
+
+    @Test
     void stubSummarizationIsDeterministic() {
         StubNoteSummarizationService stub = new StubNoteSummarizationService();
         SummaryResult result = stub.summarize("Standup", "Shipped API docs and fixed Flyway schema.");

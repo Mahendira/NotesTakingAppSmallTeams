@@ -105,7 +105,7 @@ public class OpenAiNoteSummarizationService implements NoteSummarizationService 
             throw new AiServiceUnavailableException("AI summarization provider returned an empty response.");
         }
         JsonNode contentNode = response.path("choices").path(0).path("message").path("content");
-        if (contentNode.isMissingNode() || contentNode.asText().isBlank()) {
+        if (!contentNode.isTextual() || contentNode.asText().isBlank()) {
             throw new AiServiceUnavailableException("AI summarization provider returned an unexpected payload.");
         }
         return contentNode.asText().trim();
