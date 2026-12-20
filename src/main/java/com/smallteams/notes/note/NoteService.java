@@ -39,7 +39,8 @@ public class NoteService {
         int safeSize = Math.min(Math.max(1, size), MAX_PAGE_SIZE);
         String safeSortField = ALLOWED_SORT_FIELDS.contains(sortBy) ? sortBy : "updatedAt";
         Sort.Direction sortDir = "asc".equalsIgnoreCase(direction) ? Sort.Direction.ASC : Sort.Direction.DESC;
-        Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by(sortDir, safeSortField));
+        Pageable pageable = PageRequest.of(
+                safePage, safeSize, Sort.by(sortDir, safeSortField).and(Sort.by(sortDir, "id")));
 
         Page<NoteResponse> result = noteRepository.findByOwnerId(ownerId, pageable).map(NoteResponse::from);
         return PagedResponse.from(result);
