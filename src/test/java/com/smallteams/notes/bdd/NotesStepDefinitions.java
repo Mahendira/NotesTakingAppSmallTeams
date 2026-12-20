@@ -27,6 +27,7 @@ public class NotesStepDefinitions {
 
     private String primaryToken;
     private String secondaryToken;
+    private String secondaryUserId;
     private String lastNoteId;
     private ResponseEntity<JsonNode> lastResponse;
 
@@ -35,6 +36,7 @@ public class NotesStepDefinitions {
         summarizationService.setFailUnavailable(false);
         primaryToken = null;
         secondaryToken = null;
+        secondaryUserId = null;
         lastNoteId = null;
         lastResponse = null;
     }
@@ -91,6 +93,7 @@ public class NotesStepDefinitions {
                 JsonNode.class);
         assertThat(resp.getStatusCode().value()).isEqualTo(201);
         secondaryToken = resp.getBody().path("accessToken").asText();
+        secondaryUserId = resp.getBody().path("user").path("id").asText();
     }
 
     @When("the user creates a note titled {string} with content {string}")
@@ -163,6 +166,42 @@ public class NotesStepDefinitions {
     public void secondUserDeletesNote() {
         lastResponse = restTemplate.exchange(
                 "/api/notes/" + lastNoteId, HttpMethod.DELETE, new HttpEntity<>(bearer(secondaryToken)), JsonNode.class);
+    }
+
+    @When("the user updates the note visibility to {string} with permission {string}")
+    public void updateNoteVisibilityWithPermission(String visibility, String permission) {
+        lastResponse = restTemplate.exchange(
+                "/api/notes/" + lastNoteId + "/visibility",
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("visibility", visibility, "teamPermission", permission), bearer(primaryToken)),
+                JsonNode.class);
+    }
+
+    @When("the user updates the note visibility to {string}")
+    public void updateNoteVisibility(String visibility) {
+        lastResponse = restTemplate.exchange(
+                "/api/notes/" + lastNoteId + "/visibility",
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("visibility", visibility), bearer(primaryToken)),
+                JsonNode.class);
+    }
+
+    @When("the user shares the note with {string} with permission {string}")
+    public void shareNoteWithUser(String email, String permission) {
+        lastResponse = restTemplate.exchange(
+                "/api/notes/" + lastNoteId + "/shares",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("email", email, "permission", permission), bearer(primaryToken)),
+                JsonNode.class);
+    }
+
+    @When("the user revokes the note share for the second user")
+    public void revokeShareForSecondUser() {
+        lastResponse = restTemplate.exchange(
+                "/api/notes/" + lastNoteId + "/shares/" + secondaryUserId,
+                HttpMethod.DELETE,
+                new HttpEntity<>(bearer(primaryToken)),
+                JsonNode.class);
     }
 
     @Then("the response status should be {int}")

@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -294,6 +295,204 @@ class PostgresNotesApiIntegrationTest {
                 userIds.add(future.get().getId());
             }
             assertThat(userIds).hasSize(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void teamVisibilityAndPerUserSharingWorkEndToEndOnPostgreSql() {
+        String teamAlpha = "ShareAlpha-" + UUID.randomUUID().toString().substring(0, 8);
+        String teamBeta = "ShareBeta-" + UUID.randomUUID().toString().substring(0, 8);
+
+        JsonNode ownerAuth = register("owner." + UUID.randomUUID() + "@team.dev", "StrongPass!2026", "Owner", teamAlpha);
+        String ownerToken = ownerAuth.path("accessToken").asText();
+
+        JsonNode teammateAuth = register("mate." + UUID.randomUUID() + "@team.dev", "StrongPass!2026", "Teammate", teamAlpha);
+        String teammateToken = teammateAuth.path("accessToken").asText();
+
+        String outsiderEmail = "outsider." + UUID.randomUUID() + "@team.dev";
+        JsonNode outsiderAuth = register(outsiderEmail, "StrongPass!2026", "Outsider", teamBeta);
+        String outsiderToken = outsiderAuth.path("accessToken").asText();
+        String outsiderId = outsiderAuth.path("user").path("id").asText();
+
+        // 1. Default note is PRIVATE — invisible to both teammate and outsider
+        ResponseEntity<JsonNode> createResp = restTemplate.exchange(
+                "/api/notes",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("title", "Architecture RFC", "content", "Initial private draft"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(createResp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String noteId = createResp.getBody().path("id").asText();
+        assertThat(createResp.getBody().path("visibility").asText()).isEqualTo("PRIVATE");
+        assertThat(createResp.getBody().path("accessLevel").asText()).isEqualTo("OWNER");
+
+        assertThat(restTemplate.exchange("/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(teammateToken)), JsonNode.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(restTemplate.exchange("/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(outsiderToken)), JsonNode.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // 2. Owner switches note to TEAM visibility (default READ)
+        ResponseEntity<JsonNode> teamReadResp = restTemplate.exchange(
+                "/api/notes/" + noteId + "/visibility",
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("visibility", "TEAM", "teamPermission", "READ"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(teamReadResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(teamReadResp.getBody().path("visibility").asText()).isEqualTo("TEAM");
+        assertThat(teamReadResp.getBody().path("teamPermission").asText()).isEqualTo("READ");
+
+        // Teammate can read & see in scope=shared, cannot edit (403) or delete (403); outsider still gets 404
+        ResponseEntity<JsonNode> mateRead = restTemplate.exchange(
+                "/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(teammateToken)), JsonNode.class);
+        assertThat(mateRead.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mateRead.getBody().path("accessLevel").asText()).isEqualTo("READ");
+
+        ResponseEntity<JsonNode> mateSharedList = restTemplate.exchange(
+                "/api/notes?scope=shared", HttpMethod.GET, new HttpEntity<>(bearerHeaders(teammateToken)), JsonNode.class);
+        assertThat(mateSharedList.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mateSharedList.getBody().path("totalElements").asInt()).isEqualTo(1);
+
+        assertThat(restTemplate.exchange(
+                "/api/notes/" + noteId,
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("title", "Blocked", "content", "Blocked"), bearerHeaders(teammateToken)),
+                JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(restTemplate.exchange(
+                "/api/notes/" + noteId, HttpMethod.DELETE, new HttpEntity<>(bearerHeaders(teammateToken)), JsonNode.class)
+                .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(restTemplate.exchange(
+                "/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(outsiderToken)), JsonNode.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        // 3. Owner upgrades TEAM permission to EDIT — teammate can now edit, still cannot delete
+        ResponseEntity<JsonNode> teamEditResp = restTemplate.exchange(
+                "/api/notes/" + noteId + "/visibility",
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("visibility", "TEAM", "teamPermission", "EDIT"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(teamEditResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<JsonNode> mateEdit = restTemplate.exchange(
+                "/api/notes/" + noteId,
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("title", "Architecture RFC v2", "content", "Updated by teammate"), bearerHeaders(teammateToken)),
+                JsonNode.class);
+        assertThat(mateEdit.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mateEdit.getBody().path("title").asText()).isEqualTo("Architecture RFC v2");
+        assertThat(mateEdit.getBody().path("accessLevel").asText()).isEqualTo("EDIT");
+
+        // 4. Owner shares explicitly with outsider by email (READ -> EDIT -> revoke)
+        ResponseEntity<JsonNode> shareRead = restTemplate.exchange(
+                "/api/notes/" + noteId + "/shares",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("email", outsiderEmail, "permission", "READ"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(shareRead.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(shareRead.getBody().path("permission").asText()).isEqualTo("READ");
+
+        ResponseEntity<JsonNode> outsiderRead = restTemplate.exchange(
+                "/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(outsiderToken)), JsonNode.class);
+        assertThat(outsiderRead.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(outsiderRead.getBody().path("accessLevel").asText()).isEqualTo("READ");
+
+        assertThat(restTemplate.exchange(
+                "/api/notes/" + noteId,
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("title", "Blocked", "content", "Blocked"), bearerHeaders(outsiderToken)),
+                JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+
+        // Upgrade outsider share to EDIT
+        ResponseEntity<JsonNode> shareEdit = restTemplate.exchange(
+                "/api/notes/" + noteId + "/shares",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("email", outsiderEmail, "permission", "EDIT"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(shareEdit.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(shareEdit.getBody().path("permission").asText()).isEqualTo("EDIT");
+
+        ResponseEntity<JsonNode> outsiderEdit = restTemplate.exchange(
+                "/api/notes/" + noteId,
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("title", "Architecture RFC v3", "content", "Updated by outsider"), bearerHeaders(outsiderToken)),
+                JsonNode.class);
+        assertThat(outsiderEdit.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(outsiderEdit.getBody().path("title").asText()).isEqualTo("Architecture RFC v3");
+
+        // Owner lists shares
+        ResponseEntity<JsonNode> sharesList = restTemplate.exchange(
+                "/api/notes/" + noteId + "/shares", HttpMethod.GET, new HttpEntity<>(bearerHeaders(ownerToken)), JsonNode.class);
+        assertThat(sharesList.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(sharesList.getBody()).hasSize(1);
+
+        // Revoke outsider share and revert visibility to PRIVATE
+        assertThat(restTemplate.exchange(
+                "/api/notes/" + noteId + "/shares/" + outsiderId,
+                HttpMethod.DELETE,
+                new HttpEntity<>(bearerHeaders(ownerToken)),
+                Void.class).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+
+        assertThat(restTemplate.exchange(
+                "/api/notes/" + noteId + "/visibility",
+                HttpMethod.PUT,
+                new HttpEntity<>(Map.of("visibility", "PRIVATE"), bearerHeaders(ownerToken)),
+                JsonNode.class).getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // Neither teammate nor outsider can access it anymore
+        assertThat(restTemplate.exchange("/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(teammateToken)), JsonNode.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(restTemplate.exchange("/api/notes/" + noteId, HttpMethod.GET, new HttpEntity<>(bearerHeaders(outsiderToken)), JsonNode.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void concurrentNoteShareCreationRecoversWithoutServerError() throws Exception {
+        JsonNode ownerAuth = register("share.race.owner." + UUID.randomUUID() + "@team.dev", "StrongPass!2026", "Owner", "ShareRace");
+        String ownerToken = ownerAuth.path("accessToken").asText();
+        String targetEmail = "share.race.target." + UUID.randomUUID() + "@team.dev";
+        register(targetEmail, "StrongPass!2026", "Target", "ShareRaceOther");
+
+        ResponseEntity<JsonNode> createResp = restTemplate.exchange(
+                "/api/notes",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of("title", "Race Note", "content", "Concurrent share test"), bearerHeaders(ownerToken)),
+                JsonNode.class);
+        assertThat(createResp.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        String noteId = createResp.getBody().path("id").asText();
+
+        int threads = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch startGate = new CountDownLatch(1);
+        List<Future<ResponseEntity<JsonNode>>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    startGate.await(5, TimeUnit.SECONDS);
+                    return restTemplate.exchange(
+                            "/api/notes/" + noteId + "/shares",
+                            HttpMethod.POST,
+                            new HttpEntity<>(Map.of("email", targetEmail, "permission", "EDIT"), bearerHeaders(ownerToken)),
+                            JsonNode.class);
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            startGate.countDown();
+
+            for (Future<ResponseEntity<JsonNode>> future : futures) {
+                ResponseEntity<JsonNode> resp = future.get(15, TimeUnit.SECONDS);
+                assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
+                assertThat(resp.getBody().path("permission").asText()).isEqualTo("EDIT");
+            }
+
+            ResponseEntity<JsonNode> sharesList = restTemplate.exchange(
+                    "/api/notes/" + noteId + "/shares",
+                    HttpMethod.GET,
+                    new HttpEntity<>(bearerHeaders(ownerToken)),
+                    JsonNode.class);
+            assertThat(sharesList.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(sharesList.getBody()).hasSize(1);
         } finally {
             pool.shutdownNow();
         }

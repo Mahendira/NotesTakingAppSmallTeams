@@ -3,13 +3,23 @@
 A production-ready **Notes Taking REST API for Small Teams** built with Java 21, Spring Boot 3.4, Spring Security (JWT + Google OAuth2/OIDC), Spring Data JPA, Flyway, H2 (local file-backed persistence), PostgreSQL (Docker / DigitalOcean), Springdoc OpenAPI / Swagger UI, Testcontainers, and Cucumber BDD.
 
 ## Documentation
-- [Functional Requirements](docs/functional-requirements.md) — user stories, acceptance criteria, out-of-scope items, and future team-sharing path
+- [Functional Requirements](docs/functional-requirements.md) — user stories, acceptance criteria, visibility & sharing rules, and out-of-scope items
 - [Non-Functional Requirements](docs/non-functional-requirements.md) — security, reliability, performance, maintainability
 - [Assumptions](docs/assumptions.md) — initial system scope and operational assumptions
-- [Architecture](docs/architecture.md) — layered modular monolith, data model, JWT & Google OAuth2/OIDC setup, OpenAI summarization design
+- [Architecture](docs/architecture.md) — layered modular monolith, data model (`V1` + `V2` sharing schema), JWT & Google OAuth2/OIDC setup, access control, OpenAI summarization design
 - [Tradeoffs](docs/tradeoffs.md) — architectural alternatives and key decisions
 - [Functional Testing Evidence](docs/functional-testing-evidence.md) — Swagger UI end-to-end functional test report with screenshots (registration, login, note CRUD, cross-user isolation, and AI summarization placeholder handling)
 - [Copilot Concurrency Review Note](docs/copilot-review-note.md) — concurrency findings and fixes for registration, team creation, and Google OIDC provisioning
+
+## Note Visibility & Sharing Model
+
+- **Default (`PRIVATE`):** Newly created notes are private and accessible only to their owner. Unauthorized users receive `404 Not Found`.
+- **Share with entire team (`TEAM`):** The owner can switch a note to `TEAM` visibility (`PUT /api/notes/{id}/visibility`) with either `READ` (default) or `EDIT` permission for all members of the owner's team. Switching back to `PRIVATE` immediately revokes team-wide access.
+- **Share with specific user(s):** The owner can grant, update, list, or revoke per-user shares (`READ` or `EDIT`) by target `email` or `userId` via `/api/notes/{id}/shares`.
+- **Authorization rules:**
+  - `READ`: can view and summarize (`POST /api/notes/{id}/summarize`); edit (`PUT`) and delete (`DELETE`) return `403 Forbidden`.
+  - `EDIT`: can view, summarize, and update title/content; delete and sharing/visibility management remain owner-only (`403 Forbidden`).
+  - `OWNER`: full control (read, edit, summarize, delete, visibility changes, and per-user share management).
 
 ## REST API Endpoints
 
@@ -19,12 +29,16 @@ A production-ready **Notes Taking REST API for Small Teams** built with Java 21,
 | `POST` | `/api/auth/login` | Public | Authenticate with email/password and receive a JWT |
 | `GET` | `/oauth2/authorization/google` | Public (Browser) | Start Google OAuth2/OIDC Authorization Code login |
 | `GET` | `/api/users/me` | Bearer JWT | Return current authenticated user profile and team membership |
-| `POST` | `/api/notes` | Bearer JWT | Create a private note owned by the caller |
-| `GET` | `/api/notes` | Bearer JWT | List caller's own notes (paginated & sorted) |
-| `GET` | `/api/notes/{id}` | Bearer JWT | Retrieve caller's own note (`404` if missing or owned by another user) |
-| `PUT` | `/api/notes/{id}` | Bearer JWT | Update caller's own note |
-| `DELETE` | `/api/notes/{id}` | Bearer JWT | Delete caller's own note |
-| `POST` | `/api/notes/{id}/summarize` | Bearer JWT | Summarize caller's own note via configured AI provider |
+| `POST` | `/api/notes` | Bearer JWT | Create a note owned by the caller (defaults to `PRIVATE`; optionally `TEAM` with `READ`/`EDIT`) |
+| `GET` | `/api/notes` | Bearer JWT | List accessible notes (`scope=all\|owned\|shared`, paginated & sorted) |
+| `GET` | `/api/notes/{id}` | Bearer JWT | Retrieve a note if owned or shared (`404` if missing or inaccessible) |
+| `PUT` | `/api/notes/{id}` | Bearer JWT | Update a note (`OWNER` or `EDIT`; `403` for `READ`-only, `404` if inaccessible) |
+| `DELETE` | `/api/notes/{id}` | Bearer JWT | Delete a note (owner-only; `403` for collaborators, `404` if inaccessible) |
+| `POST` | `/api/notes/{id}/summarize` | Bearer JWT | Summarize an accessible note via configured AI provider |
+| `PUT` | `/api/notes/{id}/visibility` | Bearer JWT | Switch note visibility between `PRIVATE` and `TEAM` (`READ`\|`EDIT`, owner-only) |
+| `GET` | `/api/notes/{id}/shares` | Bearer JWT | List explicit per-user shares on a note (owner-only) |
+| `POST` | `/api/notes/{id}/shares` | Bearer JWT | Grant or update a per-user share (`READ`\|`EDIT`) by `email` or `userId` (owner-only) |
+| `DELETE` | `/api/notes/{id}/shares/{userId}` | Bearer JWT | Revoke a specific user's share on a note (owner-only) |
 | `GET` | `/actuator/health` | Public | Readiness/liveness health check |
 
 ## Quick Start (Local Persistence with H2 + Swagger UI)

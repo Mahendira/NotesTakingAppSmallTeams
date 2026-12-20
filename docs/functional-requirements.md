@@ -38,26 +38,39 @@ The Notes Taking REST API enables members of small teams to create, organize, ma
 - Returns `200 OK` with `id`, `email`, `displayName`, `authProvider`, `teamId`, `teamName`, and `createdAt`.
 - Unauthenticated or expired-token requests return `401 Unauthorized`.
 
-### US-5: Private Note CRUD
-**As an** authenticated user, **I want to** create, list (paginated), view, update, and delete my own notes, **so that** I can manage my work notes.
+### US-5: Note CRUD (Private by Default)
+**As an** authenticated user, **I want to** create, list (paginated), view, update, and delete my notes, **so that** I can manage my work notes privately by default and collaborate when I choose to share.
 
 **Acceptance Criteria:**
-- `POST /api/notes` creates a note owned by the authenticated principal and returns `201 Created` with `id`, `title`, `content`, `ownerId`, `createdAt`, and `updatedAt`. Any client-supplied `ownerId` field is ignored.
-- `GET /api/notes` returns `200 OK` with only the caller's notes, supporting `page`, `size`, and `sort` (default: `updatedAt,desc`).
-- `GET /api/notes/{id}` returns `200 OK` for the owner and `404 Not Found` for missing notes or notes owned by another user.
-- `PUT /api/notes/{id}` updates `title` and `content` for the owner (`200 OK`) and returns `404 Not Found` for non-owned or missing notes.
-- `DELETE /api/notes/{id}` deletes the note for the owner (`204 No Content`) and returns `404 Not Found` for non-owned or missing notes.
+- `POST /api/notes` creates a note owned by the authenticated principal and returns `201 Created` with `id`, `title`, `content`, `ownerId`, `visibility` (default `PRIVATE`), `teamId`, `teamPermission`, `accessLevel`, `createdAt`, and `updatedAt`. Any client-supplied `ownerId` field is ignored.
+- `GET /api/notes` returns `200 OK` with accessible notes, supporting `scope=all|owned|shared`, `page`, `size`, and `sort` (default: `updatedAt,desc`).
+- `GET /api/notes/{id}` returns `200 OK` for the owner or authorized collaborators and `404 Not Found` for missing or inaccessible notes.
+- `PUT /api/notes/{id}` updates `title` and `content` for `OWNER` or `EDIT` collaborators (`200 OK`), returns `403 Forbidden` for `READ`-only collaborators, and returns `404 Not Found` for inaccessible or missing notes.
+- `DELETE /api/notes/{id}` deletes the note for the owner (`204 No Content`), returns `403 Forbidden` for non-owner collaborators, and returns `404 Not Found` for inaccessible or missing notes.
 
-### US-6: Optional AI Note Summarization
-**As an** authenticated user, **I want to** generate an AI summary of my own note via `POST /api/notes/{id}/summarize`, **so that** I can quickly review long notes.
+### US-6: Team Visibility and Per-User Note Sharing
+**As a** note owner, **I want to** keep notes private by default and optionally share a note with my entire team or with specific users (`READ` or `EDIT`), **so that** I control exactly who can view or collaborate on each note.
 
 **Acceptance Criteria:**
-- Server verifies note ownership before reading content for summarization; non-owned notes return `404 Not Found`.
+- **Default (`PRIVATE`):** Newly created notes are `PRIVATE` and visible only to the owner.
+- **Share with entire team:** `PUT /api/notes/{id}/visibility` allows the owner to switch a note to `TEAM` visibility with `teamPermission` set to `READ` (default) or `EDIT` for all users on the owner's team. Switching back to `PRIVATE` immediately revokes team-wide access. Owners without a team receive `400 Bad Request` when requesting `TEAM` visibility.
+- **Share with specific user(s):**
+  - `POST /api/notes/{id}/shares` lets the owner grant or update a per-user share (`READ` default or `EDIT`) using target `email` or `userId`. Sharing with oneself returns `400 Bad Request`.
+  - `GET /api/notes/{id}/shares` lists active explicit shares on the note (owner-only).
+  - `DELETE /api/notes/{id}/shares/{userId}` revokes a specific user's share (`204 No Content`, owner-only).
+- Effective permission combines `TEAM` visibility and direct shares (if either grants `EDIT`, the caller has `EDIT`; otherwise `READ`).
+- Non-owners with access to the note receive `403 Forbidden` on visibility/share management endpoints; users without access receive `404 Not Found`.
+
+### US-7: Optional AI Note Summarization
+**As an** authenticated user, **I want to** generate an AI summary of an accessible note via `POST /api/notes/{id}/summarize`, **so that** I can quickly review long notes.
+
+**Acceptance Criteria:**
+- Server verifies read access (`OWNER`, `EDIT`, or `READ`) before reading content for summarization; inaccessible notes return `404 Not Found`.
 - Summarization delegates to `NoteSummarizationService` (OpenAI-backed adapter with configurable placeholder credentials, plus a deterministic stub for local/test runs).
 - Missing/placeholder API keys, upstream timeouts, or API errors return `503 Service Unavailable` (or `429 Too Many Requests` on rate limits) without mutating or corrupting note data.
 - Basic note CRUD continues to work normally when AI summarization is unconfigured or unavailable.
 
-### US-7: Health Check and Interactive API Docs
+### US-8: Health Check and Interactive API Docs
 **As an** operator or evaluator, **I want to** inspect service health and test endpoints in Swagger UI, **so that** I can verify the service without building a frontend.
 
 **Acceptance Criteria:**
@@ -66,15 +79,8 @@ The Notes Taking REST API enables members of small teams to create, organize, ma
 
 ## 3. Explicit Out-of-Scope Items
 - Frontend web/mobile UI (Swagger UI serves as the interactive interface).
-- Team-level note sharing, folders, tags, and collaborative real-time editing.
+- Folders, tags, comments, version history, and collaborative real-time CRDT/WebSocket editing.
 - Full-text search engine (Elasticsearch/OpenSearch) or vector embeddings.
 - Refresh token rotation store, password reset emails, and MFA.
 - File attachments and rich-media uploads.
 - Multi-tenant billing, audit log streaming, and admin back-office UI.
-
-## 4. Future Evolution: Adding Team-Level Sharing Safely
-Team-level sharing is intentionally omitted from v1 to avoid premature authorization complexity. Because `users` already carry a nullable `team_id` foreign key to `teams`, sharing can be added cleanly later without breaking existing contracts:
-1. Add a Flyway migration introducing a `visibility` enum column on `notes` (`PRIVATE` default, `TEAM`) and optionally a `note_shares(note_id, grantee_user_id, permission)` join table for fine-grained sharing.
-2. Introduce a dedicated `NoteAccessPolicy` / authorization service replacing direct `ownerId` checks with `canRead(principal, note)` and `canWrite(principal, note)`.
-3. Keep `PRIVATE` as the default for all existing and newly created notes so backward compatibility and least-privilege guarantees are preserved.
-4. Add team-scoped query methods (`findAccessibleByUser(userId, teamId, pageable)`) and explicit sharing endpoints (`POST /api/notes/{id}/share`).

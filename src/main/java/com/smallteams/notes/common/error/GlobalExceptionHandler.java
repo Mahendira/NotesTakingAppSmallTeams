@@ -2,6 +2,7 @@ package com.smallteams.notes.common.error;
 
 import com.smallteams.notes.common.exception.AiRateLimitException;
 import com.smallteams.notes.common.exception.AiServiceUnavailableException;
+import com.smallteams.notes.common.exception.BadRequestException;
 import com.smallteams.notes.common.exception.ConflictException;
 import com.smallteams.notes.common.exception.ResourceNotFoundException;
 import com.smallteams.notes.common.exception.UnauthorizedException;
@@ -53,6 +54,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ConstraintViolationException.class)
     public ResponseEntity<ApiErrorResponse> handleConstraintViolation(
             ConstraintViolationException ex, HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ApiErrorResponse> handleExplicitBadRequest(
+            BadRequestException ex, HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST, ex.getMessage(), request);
     }
 
