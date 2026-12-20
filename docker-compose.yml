@@ -31,7 +31,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-notesdb}
       SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-notes}
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-      JWT_SECRET: ${JWT_SECRET:-docker-compose-jwt-secret-change-in-production-32bytes}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (at least 32 bytes)}
       JWT_ISSUER: ${JWT_ISSUER:-notes-taking-api}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-notes-taking-clients}
       AI_PROVIDER: ${AI_PROVIDER:-openai}

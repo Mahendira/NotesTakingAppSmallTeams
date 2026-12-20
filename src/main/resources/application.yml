@@ -62,8 +62,8 @@ springdoc:
 
 app:
   jwt:
-    # Override JWT_SECRET in production with a strong 256-bit+ secret
-    secret: ${JWT_SECRET:local-dev-jwt-secret-change-in-production-at-least-32-bytes-long}
+    # Set JWT_SECRET (>= 32 bytes) in production; when unset locally, an ephemeral 256-bit key is generated at startup
+    secret: ${JWT_SECRET:}
     issuer: ${JWT_ISSUER:notes-taking-api}
     audience: ${JWT_AUDIENCE:notes-taking-clients}
     expiration-seconds: ${JWT_EXPIRATION_SECONDS:1800}
