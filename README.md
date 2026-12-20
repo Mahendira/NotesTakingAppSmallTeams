@@ -6,7 +6,8 @@ A production-ready **Notes Taking REST API for Small Teams** built with Java 21,
 - [Functional Requirements](docs/functional-requirements.md) — user stories, acceptance criteria, visibility & sharing rules, and out-of-scope items
 - [Non-Functional Requirements](docs/non-functional-requirements.md) — security, reliability, performance, maintainability
 - [Assumptions](docs/assumptions.md) — initial system scope and operational assumptions
-- [Architecture](docs/architecture.md) — layered modular monolith, data model (`V1` + `V2` sharing schema), JWT & Google OAuth2/OIDC setup, access control, OpenAI summarization design
+- [Architecture](docs/architecture.md) — layered modular monolith, data model (`V1` + `V2` sharing schema), Mermaid system/ER/auth diagrams, JWT & Google OAuth2/OIDC setup, access control, OpenAI summarization design
+- [Note Sharing Architecture & Workflows](docs/note-sharing-architecture.md) — permission matrix, Mermaid architecture/ER/sequence/authorization diagrams for `PRIVATE`/`TEAM` and per-user sharing, concurrency handling, and proposed v2 hardening roadmap
 - [Tradeoffs](docs/tradeoffs.md) — architectural alternatives and key decisions
 - [Functional Testing Evidence](docs/functional-testing-evidence.md) — Swagger UI end-to-end functional test report with screenshots (registration, login, note CRUD, cross-user isolation, and AI summarization placeholder handling)
 - [Copilot Concurrency Review Note](docs/copilot-review-note.md) — concurrency findings and fixes for registration, team creation, and Google OIDC provisioning
