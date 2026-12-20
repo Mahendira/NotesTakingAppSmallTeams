@@ -8,6 +8,7 @@ A production-ready **Notes Taking REST API for Small Teams** built with Java 21,
 - [Assumptions](docs/assumptions.md) — initial system scope and operational assumptions
 - [Architecture](docs/architecture.md) — layered modular monolith, data model, JWT & Google OAuth2/OIDC setup, OpenAI summarization design
 - [Tradeoffs](docs/tradeoffs.md) — architectural alternatives and key decisions
+- [Functional Testing Evidence](docs/functional-testing-evidence.md) — Swagger UI end-to-end functional test report with screenshots (registration, login, note CRUD, cross-user isolation, and AI summarization placeholder handling)
 
 ## REST API Endpoints
 
