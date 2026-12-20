@@ -8,6 +8,7 @@ import com.smallteams.notes.user.AuthProvider;
 import com.smallteams.notes.user.User;
 import com.smallteams.notes.user.UserRepository;
 import com.smallteams.notes.user.UserResponse;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +44,15 @@ public class AuthService {
             String trimmedTeam = request.teamName().trim();
             team = teamRepository
                     .findByNameIgnoreCase(trimmedTeam)
-                    .orElseGet(() -> teamRepository.save(new Team(trimmedTeam)));
+                    .orElseGet(() -> {
+                        try {
+                            return teamRepository.saveAndFlush(new Team(trimmedTeam));
+                        } catch (DataIntegrityViolationException ex) {
+                            return teamRepository
+                                    .findByNameIgnoreCase(trimmedTeam)
+                                    .orElseThrow(() -> ex);
+                        }
+                    });
         }
 
         String passwordHash = passwordEncoder.encode(request.password());

@@ -4,6 +4,8 @@ CREATE TABLE teams (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 
+CREATE UNIQUE INDEX uq_teams_name_lower ON teams (LOWER(name));
+
 CREATE TABLE users (
     id UUID PRIMARY KEY,
     email VARCHAR(255) NOT NULL UNIQUE,

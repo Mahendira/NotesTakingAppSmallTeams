@@ -46,7 +46,7 @@ class AuthServiceUnitTest {
     void registersNewUserWithHashedPasswordAndTeam() {
         when(userRepository.existsByEmailIgnoreCase("alice@team.dev")).thenReturn(false);
         when(teamRepository.findByNameIgnoreCase("Core")).thenReturn(Optional.empty());
-        when(teamRepository.save(any(Team.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(teamRepository.saveAndFlush(any(Team.class))).thenAnswer(inv -> inv.getArgument(0));
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         AuthResponse response = authService.register(
