@@ -12,15 +12,22 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.ErrorResponseException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -88,6 +95,24 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleAiUnavailable(
             AiServiceUnavailableException ex, HttpServletRequest request) {
         return build(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage(), request);
+    }
+
+    @ExceptionHandler({
+        HttpRequestMethodNotSupportedException.class,
+        HttpMediaTypeNotSupportedException.class,
+        MissingServletRequestParameterException.class,
+        NoResourceFoundException.class,
+        ErrorResponseException.class
+    })
+    public ResponseEntity<ApiErrorResponse> handleSpringMvcErrorResponse(
+            Exception ex, HttpServletRequest request) {
+        ErrorResponse errorResponse = (ErrorResponse) ex;
+        HttpStatusCode statusCode = errorResponse.getStatusCode();
+        HttpStatus resolved = HttpStatus.resolve(statusCode.value());
+        String reason = resolved != null ? resolved.getReasonPhrase() : "Error";
+        String message = ex.getMessage() != null ? ex.getMessage() : reason;
+        return ResponseEntity.status(statusCode)
+                .body(ApiErrorResponse.of(statusCode.value(), reason, message, request.getRequestURI()));
     }
 
     @ExceptionHandler(Exception.class)
