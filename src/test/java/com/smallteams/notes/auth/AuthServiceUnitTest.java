@@ -10,6 +10,7 @@ import com.smallteams.notes.common.exception.UnauthorizedException;
 import com.smallteams.notes.config.JwtProperties;
 import com.smallteams.notes.team.Team;
 import com.smallteams.notes.team.TeamRepository;
+import com.smallteams.notes.team.TeamService;
 import com.smallteams.notes.user.User;
 import com.smallteams.notes.user.UserRepository;
 import java.util.Optional;
@@ -18,8 +19,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 @ExtendWith(MockitoExtension.class)
 class AuthServiceUnitTest {
@@ -39,7 +45,20 @@ class AuthServiceUnitTest {
         passwordEncoder = new BCryptPasswordEncoder();
         jwtService = new JwtService(
                 new JwtProperties("unit-test-secret-key-with-at-least-32-bytes-1234", "iss", "aud", 1800));
-        authService = new AuthService(userRepository, teamRepository, passwordEncoder, jwtService);
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {}
+
+            @Override
+            public void rollback(TransactionStatus status) {}
+        };
+        TeamService teamService = new TeamService(teamRepository, txManager);
+        authService = new AuthService(userRepository, teamService, passwordEncoder, jwtService, txManager);
     }
 
     @Test
@@ -47,7 +66,7 @@ class AuthServiceUnitTest {
         when(userRepository.existsByEmailIgnoreCase("alice@team.dev")).thenReturn(false);
         when(teamRepository.findByNormalizedName("core")).thenReturn(Optional.empty());
         when(teamRepository.saveAndFlush(any(Team.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         AuthResponse response = authService.register(
                 new RegisterRequest("Alice@Team.dev", "StrongPass!2026", "Alice", "Core"));
@@ -65,6 +84,33 @@ class AuthServiceUnitTest {
         assertThatThrownBy(() -> authService.register(
                         new RegisterRequest("alice@team.dev", "StrongPass!2026", "Alice", null)))
                 .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void translatesConcurrentDuplicateEmailConstraintViolationToConflictException() {
+        when(userRepository.existsByEmailIgnoreCase("race@team.dev")).thenReturn(false, true);
+        when(userRepository.saveAndFlush(any(User.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key value violates unique constraint"));
+
+        assertThatThrownBy(() -> authService.register(
+                        new RegisterRequest("race@team.dev", "StrongPass!2026", "Race", null)))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void recoversWinningTeamOnConcurrentTeamInsertRace() {
+        Team winner = new Team("Core");
+        when(userRepository.existsByEmailIgnoreCase("bob@team.dev")).thenReturn(false);
+        when(teamRepository.findByNormalizedName("core")).thenReturn(Optional.empty(), Optional.of(winner));
+        when(teamRepository.saveAndFlush(any(Team.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate team"));
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponse response = authService.register(
+                new RegisterRequest("bob@team.dev", "StrongPass!2026", "Bob", "CORE"));
+
+        assertThat(response.user().teamId()).isEqualTo(winner.getId());
+        assertThat(response.user().teamName()).isEqualTo("Core");
     }
 
     @Test

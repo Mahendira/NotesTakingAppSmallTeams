@@ -2,26 +2,33 @@ package com.smallteams.notes.auth;
 
 import com.smallteams.notes.user.User;
 import com.smallteams.notes.user.UserRepository;
+import java.util.Locale;
 import java.util.Optional;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserService;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class GoogleOidcUserService extends OidcUserService {
 
     private final UserRepository userRepository;
+    private final TransactionTemplate requiresNewTx;
 
-    public GoogleOidcUserService(UserRepository userRepository) {
+    public GoogleOidcUserService(
+            UserRepository userRepository, PlatformTransactionManager transactionManager) {
         this.userRepository = userRepository;
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Override
-    @Transactional
     public OidcUser loadUser(OidcUserRequest userRequest) throws OAuth2AuthenticationException {
         OidcUser oidcUser = super.loadUser(userRequest);
         String issuer = oidcUser.getIssuer() != null ? oidcUser.getIssuer().toString() : null;
@@ -34,7 +41,6 @@ public class GoogleOidcUserService extends OidcUserService {
         return oidcUser;
     }
 
-    @Transactional
     public User resolveOrProvisionGoogleUser(
             String issuer, String subject, String email, Boolean emailVerified, String displayName) {
         if (issuer == null || issuer.isBlank() || subject == null || subject.isBlank()) {
@@ -55,16 +61,35 @@ public class GoogleOidcUserService extends OidcUserService {
             return existingByIdentity.get();
         }
 
-        String normalizedEmail = email.trim().toLowerCase();
+        String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
         if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
-            throw new OAuth2AuthenticationException(
-                    new OAuth2Error(
-                            "account_linking_required",
-                            "An account with this email already exists under another authentication method. Automatic email-based merging is disabled for security.",
-                            null));
+            return userRepository
+                    .findByProviderIssuerAndProviderSubject(issuer, subject)
+                    .orElseThrow(this::accountLinkingRequiredException);
         }
 
         String safeName = (displayName != null && !displayName.isBlank()) ? displayName.trim() : normalizedEmail;
-        return userRepository.save(User.createGoogle(normalizedEmail, safeName, issuer, subject, true));
+        try {
+            return requiresNewTx.execute(status -> userRepository.saveAndFlush(
+                    User.createGoogle(normalizedEmail, safeName, issuer, subject, true)));
+        } catch (DataIntegrityViolationException ex) {
+            Optional<User> recovered =
+                    userRepository.findByProviderIssuerAndProviderSubject(issuer, subject);
+            if (recovered.isPresent()) {
+                return recovered.get();
+            }
+            if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+                throw accountLinkingRequiredException();
+            }
+            throw ex;
+        }
+    }
+
+    private OAuth2AuthenticationException accountLinkingRequiredException() {
+        return new OAuth2AuthenticationException(
+                new OAuth2Error(
+                        "account_linking_required",
+                        "An account with this email already exists under another authentication method. Automatic email-based merging is disabled for security.",
+                        null));
     }
 }
