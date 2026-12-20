@@ -57,7 +57,7 @@ public class NoteService {
         Note note = findOwnedNoteOrThrow(ownerId, noteId);
         note.setTitle(request.title().trim());
         note.setContent(request.content());
-        Note saved = noteRepository.save(note);
+        Note saved = noteRepository.saveAndFlush(note);
         return NoteResponse.from(saved);
     }
 
