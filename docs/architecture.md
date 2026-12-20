@@ -3,20 +3,28 @@
 ## 1. Architectural Style: Layered Modular Monolith
 The application is implemented as a **layered modular monolith** using Java 21 and Spring Boot 3.4:
 
-```
-HTTP Client / Swagger UI
-        │
-        ▼
-  Controller Layer   (REST DTOs, Bean Validation, OpenAPI annotations, Security context)
-        │
-        ▼
-   Service Layer     (Business rules, ownership checks, transactions, AI orchestration)
-        │
-        ▼
-  Repository Layer   (Spring Data JPA, owner-scoped queries)
-        │
-        ▼
-     Database        (H2 file-backed locally / PostgreSQL 16 in Docker & DigitalOcean)
+```mermaid
+flowchart TB
+    Client[Swagger UI or API Client] --> Security[Spring Security - JWT & Google OIDC]
+    Security --> AC[AuthController / UserController]
+    Security --> NC[NoteController]
+    subgraph App[Spring Boot Modular Monolith]
+      AC --> AS[AuthService / GoogleOidcUserService / UserService]
+      AS --> TS[TeamService]
+      NC --> NS[NoteService]
+      NS --> NR[NoteRepository]
+      NS --> SR[NoteShareRepository]
+      NS --> UR[UserRepository]
+      AS --> UR
+      TS --> TR[TeamRepository]
+      NS --> AI[NoteSummarizationService]
+    end
+    NR --> DB[(PostgreSQL 16 / Local H2)]
+    SR --> DB
+    UR --> DB
+    TR --> DB
+    AI --> Stub[Offline Stub Provider]
+    AI --> OpenAI[Optional OpenAI API]
 ```
 
 ### Package Structure (`com.smallteams.notes`)
@@ -32,6 +40,54 @@ HTTP Client / Swagger UI
 For small teams, microservices would add network latency, distributed transactions, service discovery, multiple CI/CD pipelines, and operational overhead with no scaling benefit. A modular monolith keeps strict package boundaries so any module (such as `summarization`) could be extracted later if workload warrants it, while preserving ACID transactions, simple local execution, and a single deployable container.
 
 ## 2. Data Model (Flyway `V1__init_schema.sql` & `V2__add_note_sharing.sql`)
+
+```mermaid
+erDiagram
+    TEAMS ||--o{ USERS : groups
+    USERS ||--o{ NOTES : owns
+    TEAMS o|--o{ NOTES : team_visibility
+    NOTES ||--o{ NOTE_SHARES : grants
+    USERS ||--o{ NOTE_SHARES : receives
+
+    TEAMS {
+      uuid id PK
+      varchar name
+      varchar normalized_name UK
+      timestamp created_at
+    }
+    USERS {
+      uuid id PK
+      varchar email UK
+      varchar password_hash
+      varchar display_name
+      varchar auth_provider
+      varchar provider_issuer
+      varchar provider_subject
+      boolean email_verified
+      uuid team_id FK
+      timestamp created_at
+      timestamp updated_at
+    }
+    NOTES {
+      uuid id PK
+      uuid owner_id FK
+      varchar title
+      text content
+      varchar visibility
+      uuid team_id FK
+      varchar team_permission
+      timestamp created_at
+      timestamp updated_at
+    }
+    NOTE_SHARES {
+      uuid id PK
+      uuid note_id FK
+      uuid shared_with_user_id FK
+      varchar permission
+      timestamp created_at
+    }
+```
+
 - **`teams`**: `id (UUID PK)`, `name (VARCHAR)`, `normalized_name (VARCHAR UNIQUE)`, `created_at (TIMESTAMP)`.
 - **`users`**: `id (UUID PK)`, `email (VARCHAR UNIQUE)`, `password_hash (VARCHAR nullable for OIDC)`, `display_name (VARCHAR)`, `auth_provider (VARCHAR: LOCAL|GOOGLE)`, `provider_issuer (VARCHAR)`, `provider_subject (VARCHAR)`, `email_verified (BOOLEAN)`, `team_id (UUID FK -> teams.id)`, `created_at`, `updated_at`. Unique index on `(provider_issuer, provider_subject)`.
 - **`notes`**: `id (UUID PK)`, `title (VARCHAR(200))`, `content (TEXT)`, `owner_id (UUID FK -> users.id ON DELETE CASCADE)`, `visibility (VARCHAR(16) NOT NULL DEFAULT 'PRIVATE': PRIVATE|TEAM)`, `team_id (UUID FK -> teams.id ON DELETE SET NULL)`, `team_permission (VARCHAR(16): READ|EDIT)`, `created_at`, `updated_at`. Indexes on `(owner_id, updated_at DESC)` and `(team_id, visibility)`.
@@ -82,6 +138,27 @@ For small teams, microservices would add network latency, distributed transactio
   - Inaccessible or non-existent notes always return `404 Not Found` across all `/api/notes/{id}**` endpoints to prevent resource-existence disclosure (IDOR).
   - Callers with `READ` access who attempt to edit (`PUT /api/notes/{id}`) receive `403 Forbidden`.
   - Non-owner collaborators (`READ` or `EDIT`) who attempt owner-only actions (`DELETE /api/notes/{id}`, `PUT /api/notes/{id}/visibility`, `/api/notes/{id}/shares/**`) receive `403 Forbidden`.
+
+```mermaid
+flowchart TD
+    A[API Request] --> B{Valid JWT?}
+    B -- No --> U[401 Unauthorized]
+    B -- Yes --> C{Note exists?}
+    C -- No --> N[404 Not Found]
+    C -- Yes --> O{Caller is owner?}
+    O -- Yes --> OA[AccessLevel = OWNER: Allow all operations]
+    O -- No --> R[Check TEAM visibility on caller team & direct note_shares row]
+    R --> E{Effective permission}
+    E -- None --> N
+    E -- READ --> RO{Operation}
+    E -- EDIT --> RW{Operation}
+    RO -- Read / List / Summarize --> Allow[Allow]
+    RO -- Edit / Delete / Visibility / Shares --> F[403 Forbidden]
+    RW -- Read / List / Summarize / Edit --> Allow
+    RW -- Delete / Visibility / Shares --> F
+```
+
+See [Note Sharing Architecture & Workflows](note-sharing-architecture.md) for detailed sequence diagrams (creation, team sharing, per-user sharing, revocation, and concurrent updates) and the proposed v2 security hardening roadmap.
 
 ## 4. OpenAI Summarization Architecture
 - **Abstraction:** `NoteSummarizationService` decouples note management from any specific LLM vendor.
